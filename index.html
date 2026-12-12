@@ -1,1 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Punjab Assembly Election Dashboard (TCPD)</title>
+  <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 20px; background: #f8fafc; color: #1e293b; }
+    .container { max-width: 1200px; margin: auto; }
+    h1 { margin-bottom: 5px; font-size: 1.6rem; }
+    .subtitle { color: #64748b; margin-bottom: 20px; font-size: 0.95rem; }
+    .controls { display: flex; flex-wrap: wrap; gap: 15px; background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 20px; align-items: center; }
+    .control-group { display: flex; flex-direction: column; min-width: 180px; }
+    label { font-size: 0.8rem; font-weight: 600; color: #475569; margin-bottom: 4px; }
+    select, input[type="file"] { padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.9rem; background: #fff; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-bottom: 20px; }
+    .kpi-card { background: #fff; padding: 16px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    .kpi-title { font-size: 0.8rem; color: #64748b; text-transform: uppercase; font-weight: 600; }
+    .kpi-value { font-size: 1.5rem; font-weight: 700; margin-top: 5px; color: #0f172a; }
+    .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(500px, 1fr)); gap: 20px; margin-bottom: 25px; }
+    .chart-box { background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); min-height: 360px; }
+    .table-box { background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #e2e8f0; }
+    th { background: #f1f5f9; font-weight: 600; color: #334155; }
+    #status { color: #dc2626; font-weight: 500; margin-bottom: 15px; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>📊 Punjab Assembly Election Dashboard</h1>
+  <div class="subtitle">Interactive analysis powered by TCPD Dataset</div>
+  <div id="status">Loading TCPD_AE_Punjab.csv...</div>
 
+  <div class="controls">
+    <div class="control-group">
+      <label for="yearSelect">Election Year</label>
+      <select id="yearSelect"></select>
+    </div>
+    <div class="control-group">
+      <label for="districtSelect">District</label>
+      <select id="districtSelect"></select>
+    </div>
+    <div class="control-group">
+      <label for="constSelect">Constituency</label>
+      <select id="constSelect"></select>
+    </div>
+    <div class="control-group">
+      <label for="csvFile">Or Load Local CSV</label>
+      <input type="file" id="csvFile" accept=".csv" />
+    </div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi-card"><div class="kpi-title">Total Seats</div><div class="kpi-value" id="kpiSeats">-</div></div>
+    <div class="kpi-card"><div class="kpi-title">Avg Turnout</div><div class="kpi-value" id="kpiTurnout">-</div></div>
+    <div class="kpi-card"><div class="kpi-title">Total Candidates</div><div class="kpi-value" id="kpiCands">-</div></div>
+    <div class="kpi-card"><div class="kpi-title">Avg Victory Margin</div><div class="kpi-value" id="kpiMargin">-</div></div>
+  </div>
+
+  <div class="charts">
+    <div class="chart-box" id="chartSeats"></div>
+    <div class="chart-box" id="chartVotes"></div>
+    <div class="chart-box" id="chartGender"></div>
+    <div class="chart-box" id="chartMargin"></div>
+  </div>
+
+  <div class="table-box">
+    <h3 style="margin-top:0;">Top 10 Closest Contests</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Constituency</th>
+          <th>District</th>
+          <th>Winner</th>
+          <th>Party</th>
+          <th>Votes</th>
+          <th>Vote Share %</th>
+          <th>Margin</th>
+        </tr>
+      </thead>
+      <tbody id="tableBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+let rawData = [];
+
+const yearSelect = document.getElementById('yearSelect');
+const districtSelect = document.getElementById('districtSelect');
+const constSelect = document.getElementById('constSelect');
+const statusEl = document.getElementById('status');
+
+function initData(rows) {
+  rawData = rows.filter(r => r.Candidate && r.Candidate.trim() !== 'None Of The Above' && r.Year);
+  if (!rawData.length) {
+    statusEl.textContent = "Dataset loaded but no valid election rows found.";
+    return;
+  }
+  statusEl.textContent = "";
+
+  const years = [...new Set(rawData.map(r => parseInt(r.Year)))].sort((a, b) => b - a);
+  yearSelect.innerHTML = years.map(y => `<option value="${y}">${y}</option>`).join('');
+
+  const districts = ['All Districts', ...new Set(rawData.map(r => r.District_Name).filter(Boolean)).values()].sort((a, b) => a === 'All Districts' ? -1 : a.localeCompare(b));
+  districtSelect.innerHTML = districts.map(d => `<option value="${d}">${d}</option>`).join('');
+
+  updateConstituencies();
+  renderDashboard();
+}
+
+function updateConstituencies() {
+  const yr = parseInt(yearSelect.value);
+  const dist = districtSelect.value;
+  let sub = rawData.filter(r => parseInt(r.Year) === yr);
+  if (dist !== 'All Districts') sub = sub.filter(r => r.District_Name === dist);
+
+  const consts = ['All Constituencies', ...[...new Set(sub.map(r => r.Constituency_Name).filter(Boolean))].sort()];
+  constSelect.innerHTML = consts.map(c => `<option value="${c}">${c}</option>`).join('');
+}
+
+function renderDashboard() {
+  const yr = parseInt(yearSelect.value);
+  const dist = districtSelect.value;
+  const con = constSelect.value;
+
+  let dff = rawData.filter(r => parseInt(r.Year) === yr);
+  if (dist !== 'All Districts') dff = dff.filter(r => r.District_Name === dist);
+  if (con !== 'All Constituencies') dff = dff.filter(r => r.Constituency_Name === con);
+
+  const winners = dff.filter(r => parseInt(r.Position) === 1);
+
+  // KPIs
+  const uniqueConsts = new Map();
+  dff.forEach(r => { if (!uniqueConsts.has(r.Constituency_No)) uniqueConsts.set(r.Constituency_No, parseFloat(r.Turnout_Percentage) || 0); });
+  const turnouts = [...uniqueConsts.values()].filter(v => v > 0);
+  const avgTurnout = turnouts.length ? (turnouts.reduce((a, b) => a + b, 0) / turnouts.length) : 0;
+
+  const margins = winners.map(r => parseFloat(r.Margin)).filter(v => !isNaN(v));
+  const avgMargin = margins.length ? (margins.reduce((a, b) => a + b, 0) / margins.length) : 0;
+
+  document.getElementById('kpiSeats').textContent = uniqueConsts.size;
+  document.getElementById('kpiTurnout').textContent = avgTurnout.toFixed(1) + '%';
+  document.getElementById('kpiCands').textContent = dff.length.toLocaleString();
+  document.getElementById('kpiMargin').textContent = Math.round(avgMargin).toLocaleString();
+
+  // 1. Seats Won by Party
+  const seatMap = {};
+  winners.forEach(r => { seatMap[r.Party] = (seatMap[r.Party] || 0) + 1; });
+  const topSeats = Object.entries(seatMap).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  Plotly.newPlot('chartSeats', [{
+    x: topSeats.map(d => d[0]),
+    y: topSeats.map(d => d[1]),
+    type: 'bar',
+    marker: { color: '#2563eb' }
+  }], { title: 'Seats Won by Party (Top 8)', margin: { t: 40, b: 40, l: 40, r: 20 } }, { responsive: true });
+
+  // 2. Vote Share by Party
+  const voteMap = {};
+  dff.forEach(r => { voteMap[r.Party] = (voteMap[r.Party] || 0) + (parseFloat(r.Votes) || 0); });
+  const topVotes = Object.entries(voteMap).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  Plotly.newPlot('chartVotes', [{
+    labels: topVotes.map(d => d[0]),
+    values: topVotes.map(d => d[1]),
+    type: 'pie',
+    hole: 0.4
+  }], { title: 'Total Vote Share by Party (Top 8)', margin: { t: 40, b: 20, l: 20, r: 20 } }, { responsive: true });
+
+  // 3. Gender Breakdown
+  const sexes = [...new Set(dff.map(r => r.Sex).filter(Boolean))];
+  const allSexCounts = sexes.map(s => dff.filter(r => r.Sex === s).length);
+  const winSexCounts = sexes.map(s => winners.filter(r => r.Sex === s).length);
+  Plotly.newPlot('chartGender', [
+    { x: sexes, y: allSexCounts, name: 'All Candidates', type: 'bar', marker: { color: '#93c5fd' } },
+    { x: sexes, y: winSexCounts, name: 'Winners', type: 'bar', marker: { color: '#f97316' } }
+  ], { title: 'Candidate Gender Breakdown', barmode: 'group', margin: { t: 40, b: 40, l: 40, r: 20 } }, { responsive: true });
+
+  // 4. Victory Margin Distribution
+  Plotly.newPlot('chartMargin', [{
+    x: margins,
+    type: 'histogram',
+    nbinsx: 25,
+    marker: { color: '#16a34a' }
+  }], { title: 'Victory Margin Distribution (Votes)', margin: { t: 40, b: 40, l: 40, r: 20 } }, { responsive: true });
+
+  // 5. Closest Contests Table
+  const closest = [...winners].sort((a, b) => (parseFloat(a.Margin) || 0) - (parseFloat(b.Margin) || 0)).slice(0, 10);
+  document.getElementById('tableBody').innerHTML = closest.map(r => `
+    <tr>
+      <td>${r.Constituency_Name || '-'}</td>
+      <td>${r.District_Name || '-'}</td>
+      <td><strong>${r.Candidate || '-'}</strong></td>
+      <td>${r.Party || '-'}</td>
+      <td>${Number(r.Votes || 0).toLocaleString()}</td>
+      <td>${parseFloat(r.Vote_Share_Percentage || 0).toFixed(2)}%</td>
+      <td>${Number(r.Margin || 0).toLocaleString()}</td>
+    </tr>
+  `).join('');
+}
+
+yearSelect.addEventListener('change', () => { updateConstituencies(); renderDashboard(); });
+districtSelect.addEventListener('change', () => { updateConstituencies(); renderDashboard(); });
+constSelect.addEventListener('change', renderDashboard);
+
+document.getElementById('csvFile').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  Papa.parse(file, { header: true, skipEmptyLines: true, complete: res => initData(res.data) });
+});
+
+// Auto-load TCPD_AE_Punjab.csv from the same GitHub repository folder
+Papa.parse('TCPD_AE_Punjab.csv', {
+  download: true,
+  header: true,
+  skipEmptyLines: true,
+  complete: res => initData(res.data),
+  error: () => {
+    statusEl.textContent = "Could not auto-load 'TCPD_AE_Punjab.csv'. Upload it to your GitHub repo or select it using 'Or Load Local CSV' above.";
+  }
+});
+</script>
+</body>
+</html>
